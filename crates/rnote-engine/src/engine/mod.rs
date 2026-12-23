@@ -912,4 +912,9 @@ impl Engine {
         self.penholder
             .current_pen_style_w_override(&engine_view!(self))
     }
+
+    /// Whether the Typewriter pen is currently actively editing text.
+    pub fn is_typewriter_editing(&self) -> bool {
+        self.penholder.is_typewriter_editing()
+    }
 }

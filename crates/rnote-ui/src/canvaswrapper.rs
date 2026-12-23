@@ -1,10 +1,11 @@
 // Imports
 use crate::{RnAppWindow, RnCanvas, RnContextMenu, canvas::reject_pointer_input};
+use adw::prelude::AdwApplicationWindowExt;
 use gtk4::{
-    CompositeTemplate, CornerType, EventControllerMotion, EventControllerScroll,
-    EventControllerScrollFlags, EventSequenceState, GestureClick, GestureDrag, GestureLongPress,
-    GestureZoom, PropagationPhase, ScrolledWindow, Widget, gdk, glib, glib::clone, graphene,
-    prelude::*, subclass::prelude::*,
+    CompositeTemplate, CornerType, EventControllerKey, EventControllerMotion,
+    EventControllerScroll, EventControllerScrollFlags, EventSequenceState, GestureClick,
+    GestureDrag, GestureLongPress, GestureZoom, PropagationPhase, ScrolledWindow, Widget, gdk,
+    glib, glib::clone, graphene, prelude::*, subclass::prelude::*,
 };
 use once_cell::sync::Lazy;
 use rnote_compose::penevent::ShortcutKey;
@@ -37,6 +38,7 @@ mod imp {
         pub(crate) last_contextmenu_pos: Cell<Option<na::Vector2<f64>>>,
 
         pub(crate) pointer_motion_controller: EventControllerMotion,
+        pub(crate) canvas_key_controller: EventControllerKey,
         pub(crate) canvas_drag_gesture: GestureDrag,
         pub(crate) canvas_zoom_gesture: GestureZoom,
         pub(crate) canvas_multi_press_gesture: GestureClick,
@@ -59,6 +61,11 @@ mod imp {
         fn default() -> Self {
             let pointer_motion_controller = EventControllerMotion::builder()
                 .name("pointer_motion_controller")
+                .propagation_phase(PropagationPhase::Capture)
+                .build();
+
+            let canvas_key_controller = EventControllerKey::builder()
+                .name("canvas_key_controller")
                 .propagation_phase(PropagationPhase::Capture)
                 .build();
 
@@ -136,6 +143,7 @@ mod imp {
                 last_contextmenu_pos: Cell::new(None),
 
                 pointer_motion_controller,
+                canvas_key_controller,
                 canvas_drag_gesture,
                 canvas_zoom_gesture,
                 canvas_multi_press_gesture,
@@ -176,6 +184,8 @@ mod imp {
             // Add input controllers
             self.scroller
                 .add_controller(self.pointer_motion_controller.clone());
+            self.scroller
+                .add_controller(self.canvas_key_controller.clone());
             self.scroller
                 .add_controller(self.canvas_drag_gesture.clone());
             self.scroller
@@ -330,6 +340,65 @@ mod imp {
 
         fn setup_input(&self) {
             let obj = self.obj();
+
+            // Single-key tool switching shortcuts on the canvas key event controller:
+            // V -> selector, T -> typewriter (text).
+            // Runs in capture phase on the scroller (before RnCanvas's IM context) so V can
+            // switch away from an idle Typewriter tool, while still letting keys pass through
+            // whenever Typewriter is actively editing text or a text entry/dialog has focus.
+            {
+                self.canvas_key_controller.connect_key_pressed(clone!(
+                    #[weak(rename_to=canvaswrapper)]
+                    obj,
+                    #[upgrade_or]
+                    glib::Propagation::Proceed,
+                    move |_, key, _keycode, modifiers| {
+                        let disallowed_modifiers = gdk::ModifierType::CONTROL_MASK
+                            | gdk::ModifierType::ALT_MASK
+                            | gdk::ModifierType::SUPER_MASK
+                            | gdk::ModifierType::META_MASK;
+                        if modifiers.intersects(disallowed_modifiers) {
+                            return glib::Propagation::Proceed;
+                        }
+
+                        let target_pen_style = match key {
+                            gdk::Key::v | gdk::Key::V => "selector",
+                            gdk::Key::t | gdk::Key::T => "typewriter",
+                            _ => return glib::Propagation::Proceed,
+                        };
+
+                        let Some(appwindow) = canvaswrapper.root().and_downcast::<RnAppWindow>()
+                        else {
+                            return glib::Propagation::Proceed;
+                        };
+
+                        if !appwindow.is_active() || appwindow.visible_dialog().is_some() {
+                            return glib::Propagation::Proceed;
+                        }
+
+                        if let Some(focus_widget) = GtkWindowExt::focus(&appwindow)
+                            && widget_is_text_input_or_dialog(&focus_widget)
+                        {
+                            return glib::Propagation::Proceed;
+                        }
+
+                        if canvaswrapper.canvas().engine_ref().is_typewriter_editing() {
+                            return glib::Propagation::Proceed;
+                        }
+
+                        if let Err(e) = canvaswrapper
+                            .activate_action("win.pen-style", Some(&target_pen_style.to_variant()))
+                        {
+                            tracing::error!(
+                                "Activating win.pen-style::{target_pen_style} failed, Err: {e:?}"
+                            );
+                            return glib::Propagation::Proceed;
+                        }
+
+                        glib::Propagation::Stop
+                    }
+                ));
+            }
 
             {
                 self.pointer_motion_controller.connect_motion(clone!(
@@ -1003,4 +1072,13 @@ impl RnCanvasWrapper {
     pub(crate) fn connect_to_tab_page(&self, page: &adw::TabPage) {
         self.canvas().connect_to_tab_page(page);
     }
+}
+
+fn widget_is_text_input_or_dialog(widget: &Widget) -> bool {
+    widget.is::<gtk4::Editable>()
+        || widget.is::<gtk4::TextView>()
+        || widget.ancestor(gtk4::Editable::static_type()).is_some()
+        || widget.ancestor(gtk4::TextView::static_type()).is_some()
+        || widget.ancestor(adw::Dialog::static_type()).is_some()
+        || widget.ancestor(gtk4::Popover::static_type()).is_some()
 }

@@ -956,6 +956,12 @@ impl Typewriter {
         widget_flags
     }
 
+    /// Whether the typewriter is currently actively editing text
+    /// (placing a new text box or modifying an existing text stroke).
+    pub fn is_editing(&self) -> bool {
+        !matches!(self.state, TypewriterState::Idle)
+    }
+
     /// Resets the blink
     fn reset_blink(&mut self) {
         if let Some(handle) = &mut self.blink_task_handle

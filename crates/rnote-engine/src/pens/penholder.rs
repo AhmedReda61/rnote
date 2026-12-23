@@ -92,6 +92,11 @@ impl PenHolder {
         self.progress
     }
 
+    /// Whether the current pen is the Typewriter and is actively editing text.
+    pub fn is_typewriter_editing(&self) -> bool {
+        matches!(&self.current_pen, Pen::Typewriter(typewriter) if typewriter.is_editing())
+    }
+
     pub fn current_pen_ref(&mut self) -> &Pen {
         &self.current_pen
     }
