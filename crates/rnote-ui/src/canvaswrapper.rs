@@ -8,9 +8,11 @@ use gtk4::{
     glib, glib::clone, graphene, prelude::*, subclass::prelude::*,
 };
 use once_cell::sync::Lazy;
+use rnote_compose::builders::ShapeBuilderType;
 use rnote_compose::penevent::ShortcutKey;
 use rnote_engine::Camera;
 use rnote_engine::ext::GraphenePointExt;
+use rnote_engine::pens::PenStyle;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Instant;
@@ -342,11 +344,18 @@ mod imp {
             let obj = self.obj();
 
             // Single-key tool switching shortcuts on the canvas key event controller:
-            // V -> selector, T -> typewriter (text).
-            // Runs in capture phase on the scroller (before RnCanvas's IM context) so V can
+            // V -> selector, T -> typewriter (text),
+            // R -> shaper (rectangle), O -> shaper (ellipse),
+            // L -> shaper (line), A -> shaper (arrow), G -> shaper (grid).
+            // Runs in capture phase on the scroller (before RnCanvas's IM context) so shortcuts can
             // switch away from an idle Typewriter tool, while still letting keys pass through
             // whenever Typewriter is actively editing text or a text entry/dialog has focus.
             {
+                enum CanvasToolShortcut {
+                    PenStyle(&'static str),
+                    Shaper(ShapeBuilderType),
+                }
+
                 self.canvas_key_controller.connect_key_pressed(clone!(
                     #[weak(rename_to=canvaswrapper)]
                     obj,
@@ -361,9 +370,24 @@ mod imp {
                             return glib::Propagation::Proceed;
                         }
 
-                        let target_pen_style = match key {
-                            gdk::Key::v | gdk::Key::V => "selector",
-                            gdk::Key::t | gdk::Key::T => "typewriter",
+                        let shortcut = match key {
+                            gdk::Key::v | gdk::Key::V => CanvasToolShortcut::PenStyle("selector"),
+                            gdk::Key::t | gdk::Key::T => CanvasToolShortcut::PenStyle("typewriter"),
+                            gdk::Key::r | gdk::Key::R => {
+                                CanvasToolShortcut::Shaper(ShapeBuilderType::Rectangle)
+                            }
+                            gdk::Key::o | gdk::Key::O => {
+                                CanvasToolShortcut::Shaper(ShapeBuilderType::Ellipse)
+                            }
+                            gdk::Key::l | gdk::Key::L => {
+                                CanvasToolShortcut::Shaper(ShapeBuilderType::Line)
+                            }
+                            gdk::Key::a | gdk::Key::A => {
+                                CanvasToolShortcut::Shaper(ShapeBuilderType::Arrow)
+                            }
+                            gdk::Key::g | gdk::Key::G => {
+                                CanvasToolShortcut::Shaper(ShapeBuilderType::Grid)
+                            }
                             _ => return glib::Propagation::Proceed,
                         };
 
@@ -382,17 +406,55 @@ mod imp {
                             return glib::Propagation::Proceed;
                         }
 
-                        if canvaswrapper.canvas().engine_ref().is_typewriter_editing() {
+                        let canvas = canvaswrapper.canvas();
+                        if canvas.engine_ref().is_typewriter_editing() {
                             return glib::Propagation::Proceed;
                         }
 
-                        if let Err(e) = canvaswrapper
-                            .activate_action("win.pen-style", Some(&target_pen_style.to_variant()))
-                        {
-                            tracing::error!(
-                                "Activating win.pen-style::{target_pen_style} failed, Err: {e:?}"
-                            );
-                            return glib::Propagation::Proceed;
+                        match shortcut {
+                            CanvasToolShortcut::PenStyle(target_pen_style) => {
+                                if let Err(e) = canvaswrapper.activate_action(
+                                    "win.pen-style",
+                                    Some(&target_pen_style.to_variant()),
+                                ) {
+                                    tracing::error!(
+                                        "Activating win.pen-style::{target_pen_style} failed, Err: {e:?}"
+                                    );
+                                    return glib::Propagation::Proceed;
+                                }
+                            }
+                            CanvasToolShortcut::Shaper(builder_type) => {
+                                appwindow
+                                    .engine_config()
+                                    .write()
+                                    .pens_config
+                                    .shaper_config
+                                    .builder_type = builder_type;
+                                appwindow
+                                    .overlays()
+                                    .penssidebar()
+                                    .shaper_page()
+                                    .set_shapebuildertype(builder_type);
+
+                                let already_shaper =
+                                    canvas.engine_ref().current_pen_style_w_override()
+                                        == PenStyle::Shaper;
+
+                                if let Err(e) = canvaswrapper
+                                    .activate_action("win.pen-style", Some(&"shaper".to_variant()))
+                                {
+                                    tracing::error!(
+                                        "Activating win.pen-style::shaper failed, Err: {e:?}"
+                                    );
+                                    return glib::Propagation::Proceed;
+                                }
+
+                                if already_shaper {
+                                    let widget_flags =
+                                        canvas.engine_mut().reinstall_pen_current_style();
+                                    appwindow.handle_widget_flags(widget_flags, &canvas);
+                                }
+                            }
                         }
 
                         glib::Propagation::Stop
