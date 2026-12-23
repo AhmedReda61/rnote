@@ -382,6 +382,5 @@ rnote_ui_gresources_ui_files = files(
 rnote_ui_gresources_files = [
     rnote_ui_gresources_icons_files,
     rnote_ui_gresources_ui_files,
-    files('style-win.css'),
     files('resources.gresource.xml'),
 ]
