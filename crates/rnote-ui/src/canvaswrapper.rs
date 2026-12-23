@@ -94,7 +94,7 @@ mod imp {
 
             let canvas_zoom_scroll_controller = EventControllerScroll::builder()
                 .name("canvas_zoom_scroll_controller")
-                .propagation_phase(PropagationPhase::Bubble)
+                .propagation_phase(PropagationPhase::Capture)
                 .flags(EventControllerScrollFlags::VERTICAL)
                 .build();
 
@@ -480,7 +480,8 @@ mod imp {
                 ));
             }
 
-            // zoom scrolling with <ctrl> + scroll
+            // Zoom on plain mouse wheel scroll; scroll vertically with <ctrl> + scroll
+            // (and horizontally with <shift> + scroll via ScrolledWindow, or <ctrl> + <shift> + scroll).
             {
                 self.canvas_zoom_scroll_controller.connect_scroll(clone!(
                     #[weak(rename_to=canvaswrapper)]
@@ -490,7 +491,24 @@ mod imp {
                     move |controller, _, dy| {
                         let modifiers = controller.current_event_state();
 
-                        if !modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                        if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
+                            let adj = if modifiers.contains(gdk::ModifierType::SHIFT_MASK) {
+                                canvaswrapper.scroller().hadjustment()
+                            } else {
+                                canvaswrapper.scroller().vadjustment()
+                            };
+                            let delta = match controller.unit() {
+                                gdk::ScrollUnit::Surface => dy,
+                                _ => dy * adj.page_size().powf(2.0 / 3.0),
+                            };
+                            let max_value = (adj.upper() - adj.page_size()).max(adj.lower());
+                            let new_value = (adj.value() + delta).clamp(adj.lower(), max_value);
+                            adj.set_value(new_value);
+
+                            return glib::Propagation::Stop;
+                        }
+
+                        if modifiers.contains(gdk::ModifierType::SHIFT_MASK) {
                             return glib::Propagation::Proceed;
                         }
 
