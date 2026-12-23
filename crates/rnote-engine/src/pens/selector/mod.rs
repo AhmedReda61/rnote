@@ -65,6 +65,7 @@ pub(super) enum SelectorState {
     Idle,
     Selecting {
         path: Vec<Element>,
+        extend: bool,
     },
     ModifySelection {
         modify_state: ModifyState,
@@ -278,11 +279,18 @@ impl DrawableOnDoc for Selector {
 
         match &self.state {
             SelectorState::Idle => None,
-            SelectorState::Selecting { path } => {
+            SelectorState::Selecting { path, extend } => {
                 // Making sure bounds are always outside of coord + width
+                let mut bounds = if *extend {
+                    let existing = engine_view.store.selection_keys_as_rendered();
+                    engine_view.store.bounds_for_strokes(&existing)
+                } else {
+                    None
+                };
+
                 let mut path_iter = path.iter();
                 if let Some(first) = path_iter.next() {
-                    let mut new_bounds = Aabb::from_half_extents(
+                    let mut path_bounds = Aabb::from_half_extents(
                         first.pos.into(),
                         na::Vector2::repeat(Self::OUTLINE_STROKE_WIDTH / total_zoom),
                     );
@@ -292,13 +300,21 @@ impl DrawableOnDoc for Selector {
                             element.pos.into(),
                             na::Vector2::repeat(Self::OUTLINE_STROKE_WIDTH / total_zoom),
                         );
-                        new_bounds.merge(&pos_bounds);
+                        path_bounds.merge(&pos_bounds);
                     });
 
-                    Some(new_bounds.loosened(Self::SELECTING_SINGLE_CIRCLE_RADIUS / total_zoom))
-                } else {
-                    None
+                    let loosened =
+                        path_bounds.loosened(Self::SELECTING_SINGLE_CIRCLE_RADIUS / total_zoom);
+                    bounds = Some(match bounds {
+                        Some(mut b) => {
+                            b.merge(&loosened);
+                            b
+                        }
+                        None => loosened,
+                    });
                 }
+
+                bounds
             }
             SelectorState::ModifySelection {
                 selection_bounds, ..
@@ -316,7 +332,15 @@ impl DrawableOnDoc for Selector {
 
         match &self.state {
             SelectorState::Idle => {}
-            SelectorState::Selecting { path } => {
+            SelectorState::Selecting { path, extend } => {
+                if *extend {
+                    let existing = engine_view.store.selection_keys_as_rendered();
+                    for stroke in engine_view.store.get_strokes_ref(&existing) {
+                        if let Err(e) = stroke.draw_highlight(cx, engine_view.camera.total_zoom()) {
+                            error!("Failed to draw stroke highlight, Err: {e:?}");
+                        }
+                    }
+                }
                 match engine_view.config.pens_config.selector_config.style {
                     SelectorStyle::Polygon => {
                         let mut bez_path = kurbo::BezPath::new();

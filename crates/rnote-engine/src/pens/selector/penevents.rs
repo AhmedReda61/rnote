@@ -37,6 +37,7 @@ impl Selector {
 
                 self.state = SelectorState::Selecting {
                     path: vec![element],
+                    extend: false,
                 };
 
                 EventResult {
@@ -45,7 +46,7 @@ impl Selector {
                     progress: PenProgress::InProgress,
                 }
             }
-            SelectorState::Selecting { path } => {
+            SelectorState::Selecting { path, .. } => {
                 Self::add_to_select_path(
                     engine_view.config.pens_config.selector_config.style,
                     path,
@@ -90,18 +91,27 @@ impl Selector {
                             )
                             .pop();
 
-                        if (modifier_keys.contains(&ModifierKey::KeyboardShift))
-                            && key_to_add
-                                .and_then(|key| engine_view.store.selected(key).map(|s| !s))
-                                .unwrap_or(false)
-                        {
-                            let key_to_add = key_to_add.unwrap();
-                            engine_view.store.set_selected(key_to_add, true);
-                            selection.push(key_to_add);
-                            if let Some(new_bounds) =
-                                engine_view.store.bounds_for_strokes(selection)
+                        if modifier_keys.contains(&ModifierKey::KeyboardShift) {
+                            if engine_view.config.pens_config.selector_config.style
+                                == SelectorStyle::Single
+                                && key_to_add
+                                    .and_then(|key| engine_view.store.selected(key).map(|s| !s))
+                                    .unwrap_or(false)
                             {
-                                *selection_bounds = new_bounds;
+                                let key_to_add = key_to_add.unwrap();
+                                engine_view.store.set_selected(key_to_add, true);
+                                selection.push(key_to_add);
+                                if let Some(new_bounds) =
+                                    engine_view.store.bounds_for_strokes(selection)
+                                {
+                                    *selection_bounds = new_bounds;
+                                }
+                            } else {
+                                // Start a new selection gesture while preserving existing selected strokes
+                                self.state = SelectorState::Selecting {
+                                    path: vec![element],
+                                    extend: true,
+                                };
                             }
                         } else if Self::rotate_node_sphere(*selection_bounds, engine_view.camera)
                             .contains_local_point(&element.pos.into())
@@ -425,10 +435,10 @@ impl Selector {
                 propagate: EventPropagation::Proceed,
                 progress: PenProgress::Idle,
             },
-            SelectorState::Selecting { path } => {
+            SelectorState::Selecting { path, extend } => {
                 let mut progress = PenProgress::Finished;
 
-                let new_selection = match engine_view.config.pens_config.selector_config.style {
+                let mut new_selection = match engine_view.config.pens_config.selector_config.style {
                     SelectorStyle::Polygon => {
                         if path.len() >= 3 {
                             engine_view
@@ -481,12 +491,29 @@ impl Selector {
                     }
                 };
 
+                // When extending with Shift, a simple click (without dragging a region) also adds
+                // the stroke under the cursor.
+                if *extend
+                    && new_selection.is_empty()
+                    && let (Some(first), Some(last)) = (path.first(), path.last())
+                    && (last.pos - first.pos).magnitude()
+                        <= Self::SELECTING_SINGLE_CIRCLE_RADIUS / engine_view.camera.total_zoom()
+                    && let Some(key) = engine_view
+                        .store
+                        .stroke_hitboxes_contain_coord(engine_view.camera.viewport(), last.pos)
+                        .pop()
+                {
+                    new_selection.push(key);
+                }
+
                 if !new_selection.is_empty() {
                     engine_view.store.set_selected_keys(&new_selection, true);
 
                     widget_flags.store_modified = true;
                     widget_flags.deselect_color_setters = true;
 
+                    progress = PenProgress::InProgress;
+                } else if *extend && !engine_view.store.selection_keys_as_rendered().is_empty() {
                     progress = PenProgress::InProgress;
                 }
 
@@ -762,7 +789,11 @@ impl Selector {
                 propagate: EventPropagation::Proceed,
                 progress: PenProgress::Idle,
             },
-            SelectorState::Selecting { .. } => {
+            SelectorState::Selecting { extend, .. } => {
+                if *extend {
+                    let existing = engine_view.store.selection_keys_as_rendered();
+                    widget_flags |= super::cancel_selection(&existing, engine_view);
+                }
                 self.state = SelectorState::Idle;
                 EventResult {
                     handled: true,
