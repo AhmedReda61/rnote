@@ -71,7 +71,7 @@ pub(crate) fn handle_pointer_controller_event(
                 }
             } else {
                 #[allow(clippy::collapsible_else_if)]
-                if gdk_button == gdk::BUTTON_PRIMARY || gdk_button == gdk::BUTTON_SECONDARY {
+                if gdk_button == gdk::BUTTON_PRIMARY || is_mouse_forward_button(gdk_button) {
                     handle_pen_event = true;
                     handle_shortcut_key = true;
                     pen_state = PenState::Down;
@@ -121,7 +121,7 @@ pub(crate) fn handle_pointer_controller_event(
                 }
             } else {
                 #[allow(clippy::collapsible_else_if)]
-                if gdk_button == gdk::BUTTON_PRIMARY || gdk_button == gdk::BUTTON_SECONDARY {
+                if gdk_button == gdk::BUTTON_PRIMARY || is_mouse_forward_button(gdk_button) {
                     pen_state = PenState::Up;
                     handle_pen_event = true;
                 }
@@ -416,13 +416,18 @@ fn retrieve_pointer_elements(
     Some(elements)
 }
 
+/// Forward mouse button (`XBUTTON2`: button 5 on Win32, button 9 on X11/Wayland).
+fn is_mouse_forward_button(gdk_button: u32) -> bool {
+    gdk_button == 5 || gdk_button == 9
+}
+
 pub(crate) fn retrieve_button_shortcut_key(
     gdk_button: u32,
     is_stylus: bool,
 ) -> Option<ShortcutKey> {
     match (is_stylus, gdk_button) {
         (_, gdk::BUTTON_PRIMARY) => None,
-        (false, gdk::BUTTON_SECONDARY) => Some(ShortcutKey::MouseSecondaryButton),
+        (false, b) if is_mouse_forward_button(b) => Some(ShortcutKey::MouseSecondaryButton),
         (true, gdk::BUTTON_SECONDARY) => Some(ShortcutKey::StylusPrimaryButton),
         (true, gdk::BUTTON_MIDDLE) => Some(ShortcutKey::StylusSecondaryButton),
         (_, _) => None,

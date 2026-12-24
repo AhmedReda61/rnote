@@ -46,7 +46,7 @@ mod imp {
         pub(crate) canvas_multi_press_gesture: GestureClick,
         pub(crate) canvas_zoom_scroll_controller: EventControllerScroll,
         pub(crate) canvas_mouse_drag_middle_gesture: GestureDrag,
-        pub(crate) canvas_mouse_drag_forward_controller: EventControllerLegacy,
+        pub(crate) canvas_mouse_drag_secondary_controller: EventControllerLegacy,
         pub(crate) canvas_alt_drag_gesture: GestureDrag,
         pub(crate) canvas_alt_shift_drag_gesture: GestureDrag,
         pub(crate) touch_two_finger_long_press_gesture: GestureLongPress,
@@ -106,11 +106,9 @@ mod imp {
                 .propagation_phase(PropagationPhase::Bubble)
                 .build();
 
-            // Forward mouse button (XBUTTON2: button 5 on Win32, button 9 on X11/Wayland) for panning.
-            // Uses EventControllerLegacy instead of GestureDrag because GtkGestureSingle relies on
-            // GDK_BUTTON1_MASK..GDK_BUTTON5_MASK during MotionNotify, which can drop drags on extended buttons.
-            let canvas_mouse_drag_forward_controller = EventControllerLegacy::builder()
-                .name("canvas_mouse_drag_forward_controller")
+            // Right mouse button (non-stylus) for panning.
+            let canvas_mouse_drag_secondary_controller = EventControllerLegacy::builder()
+                .name("canvas_mouse_drag_secondary_controller")
                 .propagation_phase(PropagationPhase::Capture)
                 .build();
 
@@ -160,7 +158,7 @@ mod imp {
                 canvas_multi_press_gesture,
                 canvas_zoom_scroll_controller,
                 canvas_mouse_drag_middle_gesture,
-                canvas_mouse_drag_forward_controller,
+                canvas_mouse_drag_secondary_controller,
                 canvas_alt_drag_gesture,
                 canvas_alt_shift_drag_gesture,
                 touch_two_finger_long_press_gesture,
@@ -209,7 +207,7 @@ mod imp {
             self.scroller
                 .add_controller(self.canvas_mouse_drag_middle_gesture.clone());
             self.scroller
-                .add_controller(self.canvas_mouse_drag_forward_controller.clone());
+                .add_controller(self.canvas_mouse_drag_secondary_controller.clone());
             self.scroller
                 .add_controller(self.canvas_alt_drag_gesture.clone());
             self.scroller
@@ -655,18 +653,17 @@ mod imp {
                     ));
             }
 
-            // Pan with forward mouse button (XBUTTON2: button 5 on Win32, button 9 on X11/Wayland)
+            // Pan with right mouse button (non-stylus; stylus secondary button keeps its shortcut role)
             {
                 #[derive(Clone, Copy)]
-                struct ForwardDragState {
-                    button: u32,
+                struct SecondaryDragState {
                     start_pos: na::Vector2<f64>,
                     start_offset: na::Vector2<f64>,
                 }
 
-                let drag_state: Rc<Cell<Option<ForwardDragState>>> = Rc::new(Cell::new(None));
+                let drag_state: Rc<Cell<Option<SecondaryDragState>>> = Rc::new(Cell::new(None));
 
-                self.canvas_mouse_drag_forward_controller
+                self.canvas_mouse_drag_secondary_controller
                     .connect_event(clone!(
                         #[strong]
                         drag_state,
@@ -674,86 +671,87 @@ mod imp {
                         obj,
                         #[upgrade_or]
                         glib::Propagation::Proceed,
-                        move |_, event| match event.event_type() {
-                            gdk::EventType::ButtonPress => {
-                                let Some(button_event) = event.downcast_ref::<gdk::ButtonEvent>()
-                                else {
-                                    return glib::Propagation::Proceed;
-                                };
-                                let button = button_event.button();
-                                if button > 3 {
-                                    tracing::debug!(
-                                        "canvas extended mouse button press: button={button}, state={:?}",
-                                        event.modifier_state()
-                                    );
+                        move |_, event| {
+                            // Do not intercept stylus buttons
+                            if event.device_tool().is_some() {
+                                return glib::Propagation::Proceed;
+                            }
+
+                            match event.event_type() {
+                                gdk::EventType::ButtonPress => {
+                                    let Some(button_event) =
+                                        event.downcast_ref::<gdk::ButtonEvent>()
+                                    else {
+                                        return glib::Propagation::Proceed;
+                                    };
+                                    if button_event.button() == gdk::BUTTON_SECONDARY {
+                                        let Some((x, y)) = event.position() else {
+                                            return glib::Propagation::Proceed;
+                                        };
+                                        let start_offset =
+                                            canvaswrapper.canvas().engine_ref().camera.offset();
+                                        drag_state.set(Some(SecondaryDragState {
+                                            start_pos: na::vector![x, y],
+                                            start_offset,
+                                        }));
+                                        glib::Propagation::Stop
+                                    } else {
+                                        drag_state.set(None);
+                                        glib::Propagation::Proceed
+                                    }
                                 }
-                                if button == 5 || button == 9 {
+                                gdk::EventType::MotionNotify => {
+                                    let Some(state) = drag_state.get() else {
+                                        return glib::Propagation::Proceed;
+                                    };
                                     let Some((x, y)) = event.position() else {
                                         return glib::Propagation::Proceed;
                                     };
-                                    let start_offset =
-                                        canvaswrapper.canvas().engine_ref().camera.offset();
-                                    drag_state.set(Some(ForwardDragState {
-                                        button,
-                                        start_pos: na::vector![x, y],
-                                        start_offset,
-                                    }));
+                                    let canvas = canvaswrapper.canvas();
+                                    let delta = na::vector![x, y] - state.start_pos;
+                                    let new_offset = state.start_offset - delta;
+                                    let widget_flags =
+                                        canvas.engine_mut().camera_set_offset_expand(new_offset);
+                                    canvas.emit_handle_widget_flags(widget_flags);
                                     glib::Propagation::Stop
-                                } else {
-                                    drag_state.set(None);
+                                }
+                                gdk::EventType::ButtonRelease => {
+                                    if drag_state.get().is_none() {
+                                        return glib::Propagation::Proceed;
+                                    }
+                                    let Some(button_event) =
+                                        event.downcast_ref::<gdk::ButtonEvent>()
+                                    else {
+                                        return glib::Propagation::Proceed;
+                                    };
+                                    if button_event.button() == gdk::BUTTON_SECONDARY {
+                                        drag_state.set(None);
+                                        let widget_flags = canvaswrapper
+                                            .canvas()
+                                            .engine_mut()
+                                            .update_rendering_current_viewport();
+                                        canvaswrapper
+                                            .canvas()
+                                            .emit_handle_widget_flags(widget_flags);
+                                        glib::Propagation::Stop
+                                    } else {
+                                        glib::Propagation::Proceed
+                                    }
+                                }
+                                gdk::EventType::GrabBroken => {
+                                    if drag_state.take().is_some() {
+                                        let widget_flags = canvaswrapper
+                                            .canvas()
+                                            .engine_mut()
+                                            .update_rendering_current_viewport();
+                                        canvaswrapper
+                                            .canvas()
+                                            .emit_handle_widget_flags(widget_flags);
+                                    }
                                     glib::Propagation::Proceed
                                 }
+                                _ => glib::Propagation::Proceed,
                             }
-                            gdk::EventType::MotionNotify => {
-                                let Some(state) = drag_state.get() else {
-                                    return glib::Propagation::Proceed;
-                                };
-                                let Some((x, y)) = event.position() else {
-                                    return glib::Propagation::Proceed;
-                                };
-                                let canvas = canvaswrapper.canvas();
-                                let delta = na::vector![x, y] - state.start_pos;
-                                let new_offset = state.start_offset - delta;
-                                let widget_flags =
-                                    canvas.engine_mut().camera_set_offset_expand(new_offset);
-                                canvas.emit_handle_widget_flags(widget_flags);
-                                glib::Propagation::Stop
-                            }
-                            gdk::EventType::ButtonRelease => {
-                                let Some(state) = drag_state.get() else {
-                                    return glib::Propagation::Proceed;
-                                };
-                                let Some(button_event) = event.downcast_ref::<gdk::ButtonEvent>()
-                                else {
-                                    return glib::Propagation::Proceed;
-                                };
-                                if button_event.button() == state.button {
-                                    drag_state.set(None);
-                                    let widget_flags = canvaswrapper
-                                        .canvas()
-                                        .engine_mut()
-                                        .update_rendering_current_viewport();
-                                    canvaswrapper
-                                        .canvas()
-                                        .emit_handle_widget_flags(widget_flags);
-                                    glib::Propagation::Stop
-                                } else {
-                                    glib::Propagation::Proceed
-                                }
-                            }
-                            gdk::EventType::GrabBroken => {
-                                if drag_state.take().is_some() {
-                                    let widget_flags = canvaswrapper
-                                        .canvas()
-                                        .engine_mut()
-                                        .update_rendering_current_viewport();
-                                    canvaswrapper
-                                        .canvas()
-                                        .emit_handle_widget_flags(widget_flags);
-                                }
-                                glib::Propagation::Proceed
-                            }
-                            _ => glib::Propagation::Proceed,
                         }
                     ));
             }
