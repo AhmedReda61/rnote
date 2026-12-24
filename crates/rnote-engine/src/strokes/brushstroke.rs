@@ -310,10 +310,10 @@ impl BrushStroke {
             Style::Smooth(options) => {
                 let path_len = self.path.segments.len();
 
-                let start_el = self
-                    .path
-                    .segments
-                    .get(path_len.saturating_sub(n_last_segments).saturating_sub(1))
+                let start_el = path_len
+                    .saturating_sub(n_last_segments)
+                    .checked_sub(1)
+                    .and_then(|i| self.path.segments.get(i))
                     .map(|s| s.end())
                     .unwrap_or(self.path.start);
 
@@ -344,10 +344,10 @@ impl BrushStroke {
                     options.advance_seed();
                 });
 
-                let start_el = self
-                    .path
-                    .segments
-                    .get(path_len.saturating_sub(n_last_segments).saturating_sub(1))
+                let start_el = path_len
+                    .saturating_sub(n_last_segments)
+                    .checked_sub(1)
+                    .and_then(|i| self.path.segments.get(i))
                     .map(|s| s.end())
                     .unwrap_or(self.path.start);
 
@@ -372,5 +372,30 @@ impl BrushStroke {
         };
 
         Ok(image)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rnote_compose::style::smooth::SmoothOptions;
+
+    #[test]
+    fn gen_image_for_first_segment_uses_path_start() {
+        let start = Element::new(na::vector![10.0, 20.0], 0.5);
+        let end = Element::new(na::vector![210.0, 20.0], 0.5);
+        let mut stroke = BrushStroke::new(start, Style::Smooth(SmoothOptions::default()));
+        stroke.push_segment(Segment::LineTo { end });
+
+        let image = stroke
+            .gen_image_for_last_segments(1, 1.0)
+            .expect("generating image should succeed")
+            .expect("image should be Some for Smooth style");
+
+        // Bounds must span from start.x (10) to end.x (210), not collapse to a dot at end.x (210)
+        let bounds = image.rect.bounds();
+        assert!(bounds.mins[0] <= start.pos[0]);
+        assert!(bounds.maxs[0] >= end.pos[0]);
+        assert!(bounds.extents()[0] >= 200.0);
     }
 }
