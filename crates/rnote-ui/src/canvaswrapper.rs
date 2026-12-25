@@ -354,7 +354,8 @@ mod imp {
             let obj = self.obj();
 
             // Single-key tool switching shortcuts on the canvas key event controller:
-            // V -> selector, T -> typewriter (text), E -> eraser,
+            // P -> brush (pen), V -> selector, T -> typewriter (text),
+            // E -> toggle eraser / brush (pen),
             // R -> shaper (rectangle), O -> shaper (ellipse),
             // L -> shaper (line), A -> shaper (arrow), G -> shaper (grid).
             // Runs in capture phase on the scroller (before RnCanvas's IM context) so shortcuts can
@@ -363,6 +364,7 @@ mod imp {
             {
                 enum CanvasToolShortcut {
                     PenStyle(&'static str),
+                    ToggleEraser,
                     Shaper(ShapeBuilderType),
                 }
 
@@ -381,9 +383,10 @@ mod imp {
                         }
 
                         let shortcut = match key {
+                            gdk::Key::p | gdk::Key::P => CanvasToolShortcut::PenStyle("brush"),
                             gdk::Key::v | gdk::Key::V => CanvasToolShortcut::PenStyle("selector"),
                             gdk::Key::t | gdk::Key::T => CanvasToolShortcut::PenStyle("typewriter"),
-                            gdk::Key::e | gdk::Key::E => CanvasToolShortcut::PenStyle("eraser"),
+                            gdk::Key::e | gdk::Key::E => CanvasToolShortcut::ToggleEraser,
                             gdk::Key::r | gdk::Key::R => {
                                 CanvasToolShortcut::Shaper(ShapeBuilderType::Rectangle)
                             }
@@ -424,6 +427,25 @@ mod imp {
 
                         match shortcut {
                             CanvasToolShortcut::PenStyle(target_pen_style) => {
+                                if let Err(e) = canvaswrapper.activate_action(
+                                    "win.pen-style",
+                                    Some(&target_pen_style.to_variant()),
+                                ) {
+                                    tracing::error!(
+                                        "Activating win.pen-style::{target_pen_style} failed, Err: {e:?}"
+                                    );
+                                    return glib::Propagation::Proceed;
+                                }
+                            }
+                            CanvasToolShortcut::ToggleEraser => {
+                                let target_pen_style =
+                                    if canvas.engine_ref().current_pen_style_w_override()
+                                        == PenStyle::Eraser
+                                    {
+                                        "brush"
+                                    } else {
+                                        "eraser"
+                                    };
                                 if let Err(e) = canvaswrapper.activate_action(
                                     "win.pen-style",
                                     Some(&target_pen_style.to_variant()),
