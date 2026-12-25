@@ -354,7 +354,7 @@ mod imp {
             let obj = self.obj();
 
             // Single-key tool switching shortcuts on the canvas key event controller:
-            // V -> selector, T -> typewriter (text),
+            // V -> selector, T -> typewriter (text), E -> eraser,
             // R -> shaper (rectangle), O -> shaper (ellipse),
             // L -> shaper (line), A -> shaper (arrow), G -> shaper (grid).
             // Runs in capture phase on the scroller (before RnCanvas's IM context) so shortcuts can
@@ -383,6 +383,7 @@ mod imp {
                         let shortcut = match key {
                             gdk::Key::v | gdk::Key::V => CanvasToolShortcut::PenStyle("selector"),
                             gdk::Key::t | gdk::Key::T => CanvasToolShortcut::PenStyle("typewriter"),
+                            gdk::Key::e | gdk::Key::E => CanvasToolShortcut::PenStyle("eraser"),
                             gdk::Key::r | gdk::Key::R => {
                                 CanvasToolShortcut::Shaper(ShapeBuilderType::Rectangle)
                             }
