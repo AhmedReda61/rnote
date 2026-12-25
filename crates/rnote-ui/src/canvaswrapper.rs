@@ -15,7 +15,7 @@ use rnote_engine::ext::GraphenePointExt;
 use rnote_engine::pens::PenStyle;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Default)]
 struct Connections {
@@ -96,7 +96,7 @@ mod imp {
             let canvas_zoom_scroll_controller = EventControllerScroll::builder()
                 .name("canvas_zoom_scroll_controller")
                 .propagation_phase(PropagationPhase::Capture)
-                .flags(EventControllerScrollFlags::VERTICAL)
+                .flags(EventControllerScrollFlags::BOTH_AXES)
                 .build();
 
             let canvas_mouse_drag_middle_gesture = GestureDrag::builder()
@@ -490,16 +490,86 @@ mod imp {
                 ));
             }
 
-            // Zoom on plain mouse wheel scroll; scroll vertically with <ctrl> + scroll
-            // (and horizontally with <shift> + scroll via ScrolledWindow, or <ctrl> + <shift> + scroll).
+            // Zoom on plain discrete mouse wheel scroll; let touchpad two-finger scrolling
+            // navigate the board via ScrolledWindow; scroll vertically with <ctrl> + mouse wheel
+            // (and horizontally with <shift> + scroll or <ctrl> + <shift> + scroll).
             {
+                const TOUCHPAD_SCROLL_GRACE: Duration = Duration::from_millis(250);
+                let in_touchpad_sequence = Rc::new(Cell::new(false));
+                let last_touchpad_scroll: Rc<Cell<Option<Instant>>> = Rc::new(Cell::new(None));
+
+                self.canvas_zoom_scroll_controller
+                    .connect_scroll_begin(clone!(
+                        #[strong]
+                        in_touchpad_sequence,
+                        #[strong]
+                        last_touchpad_scroll,
+                        move |_| {
+                            in_touchpad_sequence.set(true);
+                            last_touchpad_scroll.set(Some(Instant::now()));
+                        }
+                    ));
+
+                self.canvas_zoom_scroll_controller
+                    .connect_scroll_end(clone!(
+                        #[strong]
+                        in_touchpad_sequence,
+                        #[strong]
+                        last_touchpad_scroll,
+                        move |_| {
+                            in_touchpad_sequence.set(false);
+                            last_touchpad_scroll.set(Some(Instant::now()));
+                        }
+                    ));
+
                 self.canvas_zoom_scroll_controller.connect_scroll(clone!(
+                    #[strong]
+                    in_touchpad_sequence,
+                    #[strong]
+                    last_touchpad_scroll,
                     #[weak(rename_to=canvaswrapper)]
                     obj,
                     #[upgrade_or]
                     glib::Propagation::Proceed,
-                    move |controller, _, dy| {
+                    move |controller, dx, dy| {
                         let modifiers = controller.current_event_state();
+                        let unit = controller.unit();
+                        let event = controller.current_event();
+                        let is_touchpad_device = event
+                            .as_ref()
+                            .and_then(|e| e.device())
+                            .is_some_and(|d| d.source() == gdk::InputSource::Touchpad);
+                        let is_scroll_stop = event
+                            .as_ref()
+                            .and_then(|e| e.downcast_ref::<gdk::ScrollEvent>())
+                            .is_some_and(|se| se.is_stop());
+                        let has_fractional_delta = (dx != 0.0 && dx.fract().abs() > 1e-4)
+                            || (dy != 0.0 && dy.fract().abs() > 1e-4);
+                        let has_horizontal_delta = dx != 0.0;
+                        let now = Instant::now();
+
+                        let is_touchpad_event = in_touchpad_sequence.get()
+                            || is_touchpad_device
+                            || unit == gdk::ScrollUnit::Surface
+                            || is_scroll_stop
+                            || has_fractional_delta
+                            || has_horizontal_delta;
+
+                        if is_touchpad_event {
+                            last_touchpad_scroll.set(Some(now));
+                        }
+
+                        let in_touchpad_grace = last_touchpad_scroll.get().is_some_and(|t| {
+                            now.saturating_duration_since(t) <= TOUCHPAD_SCROLL_GRACE
+                        });
+
+                        if is_touchpad_event || in_touchpad_grace {
+                            return glib::Propagation::Proceed;
+                        }
+
+                        if dy == 0.0 {
+                            return glib::Propagation::Proceed;
+                        }
 
                         if modifiers.contains(gdk::ModifierType::CONTROL_MASK) {
                             let adj = if modifiers.contains(gdk::ModifierType::SHIFT_MASK) {
@@ -507,7 +577,7 @@ mod imp {
                             } else {
                                 canvaswrapper.scroller().vadjustment()
                             };
-                            let delta = match controller.unit() {
+                            let delta = match unit {
                                 gdk::ScrollUnit::Surface => dy,
                                 _ => dy * adj.page_size().powf(2.0 / 3.0),
                             };
