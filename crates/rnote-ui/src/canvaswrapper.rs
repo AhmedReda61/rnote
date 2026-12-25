@@ -13,6 +13,7 @@ use rnote_compose::penevent::ShortcutKey;
 use rnote_engine::Camera;
 use rnote_engine::ext::GraphenePointExt;
 use rnote_engine::pens::PenStyle;
+use rnote_engine::pens::pensconfig::selectorconfig::SelectorStyle;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -354,8 +355,8 @@ mod imp {
             let obj = self.obj();
 
             // Single-key tool switching shortcuts on the canvas key event controller:
-            // P -> brush (pen), V -> selector, T -> typewriter (text),
-            // E -> toggle eraser / brush (pen),
+            // P -> brush (pen), V -> selector (intersecting path by default, toggles with rectangle),
+            // T -> typewriter (text), E -> toggle eraser / brush (pen),
             // R -> shaper (rectangle), O -> shaper (ellipse),
             // L -> shaper (line), A -> shaper (arrow), G -> shaper (grid).
             // Runs in capture phase on the scroller (before RnCanvas's IM context) so shortcuts can
@@ -365,6 +366,7 @@ mod imp {
                 enum CanvasToolShortcut {
                     PenStyle(&'static str),
                     ToggleEraser,
+                    ToggleSelector,
                     Shaper(ShapeBuilderType),
                 }
 
@@ -384,7 +386,7 @@ mod imp {
 
                         let shortcut = match key {
                             gdk::Key::p | gdk::Key::P => CanvasToolShortcut::PenStyle("brush"),
-                            gdk::Key::v | gdk::Key::V => CanvasToolShortcut::PenStyle("selector"),
+                            gdk::Key::v | gdk::Key::V => CanvasToolShortcut::ToggleSelector,
                             gdk::Key::t | gdk::Key::T => CanvasToolShortcut::PenStyle("typewriter"),
                             gdk::Key::e | gdk::Key::E => CanvasToolShortcut::ToggleEraser,
                             gdk::Key::r | gdk::Key::R => {
@@ -452,6 +454,46 @@ mod imp {
                                 ) {
                                     tracing::error!(
                                         "Activating win.pen-style::{target_pen_style} failed, Err: {e:?}"
+                                    );
+                                    return glib::Propagation::Proceed;
+                                }
+                            }
+                            CanvasToolShortcut::ToggleSelector => {
+                                let already_selector =
+                                    canvas.engine_ref().current_pen_style_w_override()
+                                        == PenStyle::Selector;
+                                let target_style = if already_selector
+                                    && appwindow
+                                        .engine_config()
+                                        .read()
+                                        .pens_config
+                                        .selector_config
+                                        .style
+                                        == SelectorStyle::IntersectingPath
+                                {
+                                    SelectorStyle::Rectangle
+                                } else {
+                                    SelectorStyle::IntersectingPath
+                                };
+
+                                appwindow
+                                    .engine_config()
+                                    .write()
+                                    .pens_config
+                                    .selector_config
+                                    .style = target_style;
+                                appwindow
+                                    .overlays()
+                                    .penssidebar()
+                                    .selector_page()
+                                    .set_selector_style(target_style);
+
+                                if let Err(e) = canvaswrapper.activate_action(
+                                    "win.pen-style",
+                                    Some(&"selector".to_variant()),
+                                ) {
+                                    tracing::error!(
+                                        "Activating win.pen-style::selector failed, Err: {e:?}"
                                     );
                                     return glib::Propagation::Proceed;
                                 }
