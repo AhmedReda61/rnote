@@ -1,5 +1,6 @@
 // Modules
 pub mod brushconfig;
+pub mod codeblockconfig;
 pub mod eraserconfig;
 pub mod selectorconfig;
 pub mod shaperconfig;
@@ -8,6 +9,7 @@ pub mod typewriterconfig;
 
 // Re-exports
 pub use brushconfig::BrushConfig;
+pub use codeblockconfig::CodeBlockConfig;
 pub use eraserconfig::EraserConfig;
 pub use selectorconfig::SelectorConfig;
 pub use shaperconfig::ShaperConfig;
@@ -36,6 +38,8 @@ pub struct PensConfig {
     pub selector_config: SelectorConfig,
     #[serde(default, rename = "tools_config")]
     pub tools_config: ToolsConfig,
+    #[serde(default, rename = "codeblock_config")]
+    pub codeblock_config: CodeBlockConfig,
 
     #[serde(rename = "shortcuts")]
     pub shortcuts: Shortcuts,
@@ -54,6 +58,7 @@ impl Default for PensConfig {
             eraser_config: EraserConfig::default(),
             selector_config: SelectorConfig::default(),
             tools_config: ToolsConfig::default(),
+            codeblock_config: CodeBlockConfig::default(),
             shortcuts: Shortcuts::default(),
             pen_mode_pen_style: PenStyle::default(),
             pen_mode_eraser_style: PenStyle::Eraser,

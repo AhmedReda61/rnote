@@ -4,12 +4,12 @@ mod penevents;
 // Imports
 use super::PenBehaviour;
 use super::PenStyle;
-use super::pensconfig::TypewriterConfig;
-use crate::engine::{EngineTask, EngineView, EngineViewMut};
+use super::pensconfig::{CodeBlockConfig, TypewriterConfig};
+use crate::engine::{EngineConfig, EngineTask, EngineView, EngineViewMut};
 use crate::store::StrokeKey;
 use crate::strokes::textstroke::{RangedTextAttribute, TextAttribute, TextStyle};
 use crate::strokes::{Stroke, TextStroke};
-use crate::{Camera, DrawableOnDoc, WidgetFlags};
+use crate::{Camera, Drawable, DrawableOnDoc, WidgetFlags};
 use futures::channel::oneshot;
 use p2d::bounding_volume::{Aabb, BoundingVolume};
 use piet::RenderContext;
@@ -18,6 +18,7 @@ use rnote_compose::ext::{AabbExt, Vector2Ext};
 use rnote_compose::penevent::{PenEvent, PenProgress, PenState};
 use rnote_compose::shapes::Shapeable;
 use rnote_compose::style::indicators;
+use rnote_compose::transform::Transformable;
 use rnote_compose::{Transform, color};
 use std::ops::Range;
 use std::time::{Duration, Instant};
@@ -78,6 +79,8 @@ pub struct Typewriter {
     pos: Option<na::Vector2<f64>>,
     blink_task_handle: Option<crate::tasks::PeriodicTaskHandle>,
     cursor_visible: bool,
+    /// Whether new text is inserted as code block.
+    code_block: bool,
 }
 
 impl Default for Typewriter {
@@ -87,6 +90,7 @@ impl Default for Typewriter {
             pos: None,
             blink_task_handle: None,
             cursor_visible: true,
+            code_block: false,
         }
     }
 }
@@ -97,6 +101,9 @@ impl DrawableOnDoc for Typewriter {
 
         match &self.state {
             TypewriterState::Idle => None,
+            TypewriterState::Start(pos) if self.code_block => {
+                Some(Self::new_textstroke(true, String::new(), *pos, engine_view.config).bounds())
+            }
             TypewriterState::Start(pos) => Some(Aabb::new(
                 (*pos).into(),
                 (pos + na::vector![
@@ -115,11 +122,7 @@ impl DrawableOnDoc for Typewriter {
                     engine_view.store.get_stroke_ref(*stroke_key)
                 {
                     let text_rect = Self::text_rect_bounds(
-                        engine_view
-                            .config
-                            .pens_config
-                            .typewriter_config
-                            .text_width(),
+                        Self::text_width(textstroke, engine_view.config),
                         textstroke,
                     );
                     let typewriter_bounds = text_rect.extend_by(
@@ -155,6 +158,22 @@ impl DrawableOnDoc for Typewriter {
 
         match &self.state {
             TypewriterState::Idle => {}
+            TypewriterState::Start(pos) if self.code_block => {
+                // Preview the empty code block
+                let textstroke =
+                    Self::new_textstroke(true, String::new(), *pos, engine_view.config);
+                textstroke.draw(cx, engine_view.camera.image_scale())?;
+
+                if self.cursor_visible {
+                    textstroke.text_style.draw_cursor(
+                        cx,
+                        String::new(),
+                        &GraphemeCursor::new(0, 0, true),
+                        &textstroke.transform,
+                        engine_view.camera,
+                    )?;
+                }
+            }
             TypewriterState::Start(pos) => {
                 if let Some(bounds) = self.bounds_on_doc(engine_view) {
                     // Draw the initial outline
@@ -188,11 +207,7 @@ impl DrawableOnDoc for Typewriter {
                 if let Some(Stroke::TextStroke(textstroke)) =
                     engine_view.store.get_stroke_ref(*stroke_key)
                 {
-                    let text_width = engine_view
-                        .config
-                        .pens_config
-                        .typewriter_config
-                        .text_width();
+                    let text_width = Self::text_width(textstroke, engine_view.config);
                     let text_bounds = Self::text_rect_bounds(text_width, textstroke);
 
                     // Draw text outline
@@ -226,8 +241,9 @@ impl DrawableOnDoc for Typewriter {
 
                     // Draw the text width adjust node
                     let adjust_text_width_node_bounds = Self::adjust_text_width_node_bounds(
-                        text_bounds.mins.coords,
+                        text_bounds,
                         text_width,
+                        textstroke,
                         engine_view.camera,
                     );
                     let adjust_text_width_node_state = match modify_state {
@@ -250,8 +266,9 @@ impl DrawableOnDoc for Typewriter {
                         cx,
                         adjust_text_width_node_state,
                         Self::adjust_text_width_node_center(
-                            text_bounds.mins.coords,
+                            text_bounds,
                             text_width,
+                            textstroke,
                             engine_view.camera,
                         ),
                         Self::ADJUST_TEXT_WIDTH_NODE_SIZE / total_zoom,
@@ -314,7 +331,11 @@ impl PenBehaviour for Typewriter {
     }
 
     fn style(&self) -> PenStyle {
-        PenStyle::Typewriter
+        if self.code_block {
+            PenStyle::CodeBlock
+        } else {
+            PenStyle::Typewriter
+        }
     }
 
     fn update_state(&mut self, engine_view: &mut EngineViewMut) -> WidgetFlags {
@@ -334,25 +355,7 @@ impl PenBehaviour for Typewriter {
                     if let Some(Stroke::TextStroke(textstroke)) =
                         engine_view.store.get_stroke_ref(*stroke_key)
                     {
-                        engine_view.config.pens_config.typewriter_config.text_style =
-                            textstroke.text_style.clone();
-                        engine_view
-                            .config
-                            .pens_config
-                            .typewriter_config
-                            .text_style
-                            .ranged_text_attributes
-                            .clear();
-                        engine_view
-                            .config
-                            .pens_config
-                            .typewriter_config
-                            .set_text_width(
-                                textstroke
-                                    .text_style
-                                    .max_width()
-                                    .unwrap_or(TypewriterConfig::TEXT_WIDTH_DEFAULT),
-                            );
+                        update_config_from_textstroke(textstroke, engine_view.config);
                         update_cursors_for_textstroke(textstroke, cursor, Some(selection_cursor));
 
                         widget_flags.refresh_ui = true;
@@ -364,25 +367,7 @@ impl PenBehaviour for Typewriter {
                     if let Some(Stroke::TextStroke(textstroke)) =
                         engine_view.store.get_stroke_ref(*stroke_key)
                     {
-                        engine_view.config.pens_config.typewriter_config.text_style =
-                            textstroke.text_style.clone();
-                        engine_view
-                            .config
-                            .pens_config
-                            .typewriter_config
-                            .text_style
-                            .ranged_text_attributes
-                            .clear();
-                        engine_view
-                            .config
-                            .pens_config
-                            .typewriter_config
-                            .set_text_width(
-                                textstroke
-                                    .text_style
-                                    .max_width()
-                                    .unwrap_or(TypewriterConfig::TEXT_WIDTH_DEFAULT),
-                            );
+                        update_config_from_textstroke(textstroke, engine_view.config);
                         update_cursors_for_textstroke(textstroke, cursor, None);
 
                         widget_flags.refresh_ui = true;
@@ -560,6 +545,35 @@ impl PenBehaviour for Typewriter {
     }
 }
 
+// Take over the style of the text or code block that is being edited.
+fn update_config_from_textstroke(textstroke: &TextStroke, config: &mut EngineConfig) {
+    let pens_config = &mut config.pens_config;
+
+    if let Some(code_block) = textstroke.code_block {
+        pens_config.codeblock_config.code_block = code_block;
+        pens_config.codeblock_config.font_size = textstroke.text_style.font_size;
+        pens_config.codeblock_config.set_text_width(
+            textstroke
+                .text_style
+                .max_width()
+                .unwrap_or(CodeBlockConfig::TEXT_WIDTH_DEFAULT),
+        );
+    } else {
+        pens_config.typewriter_config.text_style = textstroke.text_style.clone();
+        pens_config
+            .typewriter_config
+            .text_style
+            .ranged_text_attributes
+            .clear();
+        pens_config.typewriter_config.set_text_width(
+            textstroke
+                .text_style
+                .max_width()
+                .unwrap_or(TypewriterConfig::TEXT_WIDTH_DEFAULT),
+        );
+    }
+}
+
 // Update the cursors to valid positions and new text length.
 fn update_cursors_for_textstroke(
     textstroke: &TextStroke,
@@ -598,12 +612,76 @@ impl Typewriter {
     /// The outline color when drawing a text box outline
     const TEXT_OUTLINE_COLOR: piet::Color = color::GNOME_BRIGHTS[4].with_a8(240);
 
+    /// A typewriter that inserts and edits code blocks instead of regular text.
+    pub(crate) fn new_code_block() -> Self {
+        Self {
+            code_block: true,
+            ..Default::default()
+        }
+    }
+
+    /// Create a new text or code block with the style from the config.
+    fn new_textstroke(
+        code_block: bool,
+        text: String,
+        pos: na::Vector2<f64>,
+        config: &EngineConfig,
+    ) -> TextStroke {
+        if code_block {
+            let codeblock_config = &config.pens_config.codeblock_config;
+            TextStroke::new_code_block(
+                text,
+                pos,
+                codeblock_config.text_style(),
+                codeblock_config.code_block,
+            )
+        } else {
+            let typewriter_config = &config.pens_config.typewriter_config;
+            let mut text_style = typewriter_config.text_style.clone();
+            text_style.ranged_text_attributes.clear();
+            text_style.set_max_width(Some(typewriter_config.text_width()));
+            TextStroke::new(text, pos, text_style)
+        }
+    }
+
+    /// The pen style that edits the text or code block at the given position,
+    /// if it is a different one than the current.
+    pub(crate) fn style_for_coord(
+        &self,
+        coord: na::Vector2<f64>,
+        engine_view: &EngineView,
+    ) -> Option<PenStyle> {
+        if matches!(self.state, TypewriterState::Modifying { .. }) {
+            return None;
+        }
+
+        let stroke_key = *engine_view
+            .store
+            .stroke_hitboxes_contain_coord(engine_view.camera.viewport(), coord)
+            .last()?;
+        let Stroke::TextStroke(textstroke) = engine_view.store.get_stroke_ref(stroke_key)? else {
+            return None;
+        };
+
+        match (self.code_block, textstroke.code_block.is_some()) {
+            (false, true) => Some(PenStyle::CodeBlock),
+            (true, false) => Some(PenStyle::Typewriter),
+            _ => None,
+        }
+    }
+
     pub(crate) fn toggle_cursor_visibility(&mut self) {
         self.cursor_visible = !self.cursor_visible;
     }
 
-    /// The range of the current selection, if available.
+    /// The range of the current selection of which the text attributes can be changed, if available.
+    ///
+    /// Code blocks don't have changeable attributes.
     pub(crate) fn selection_range(&self) -> Option<(Range<usize>, StrokeKey)> {
+        if self.code_block {
+            return None;
+        }
+
         if let TypewriterState::Modifying {
             modify_state:
                 ModifyState::Selecting {
@@ -623,8 +701,21 @@ impl Typewriter {
         }
     }
 
+    /// The width in which the text gets wrapped.
+    fn text_width(textstroke: &TextStroke, config: &EngineConfig) -> f64 {
+        if textstroke.code_block.is_some() {
+            config.pens_config.codeblock_config.text_width()
+        } else {
+            config.pens_config.typewriter_config.text_width()
+        }
+    }
+
     /// The bounds of the text rect enclosing the textstroke.
     fn text_rect_bounds(text_width: f64, textstroke: &TextStroke) -> Aabb {
+        if textstroke.code_block.is_some() {
+            return textstroke.bounds();
+        }
+
         let origin = textstroke.transform.translation_part();
         Aabb::new(origin.into(), na::point![origin[0] + text_width, origin[1]])
             .merged(&textstroke.bounds())
@@ -641,25 +732,34 @@ impl Typewriter {
 
     /// The center of the adjust text width node.
     fn adjust_text_width_node_center(
-        text_rect_origin: na::Vector2<f64>,
+        text_bounds: Aabb,
         text_width: f64,
+        textstroke: &TextStroke,
         camera: &Camera,
     ) -> na::Vector2<f64> {
         let total_zoom = camera.total_zoom();
+        // Code blocks always span the entire width
+        let x = if textstroke.code_block.is_some() {
+            text_bounds.maxs[0]
+        } else {
+            text_bounds.mins[0] + text_width
+        };
         na::vector![
-            text_rect_origin[0] + text_width,
-            text_rect_origin[1] - Self::ADJUST_TEXT_WIDTH_NODE_SIZE[1] * 0.5 / total_zoom
+            x,
+            text_bounds.mins[1] - Self::ADJUST_TEXT_WIDTH_NODE_SIZE[1] * 0.5 / total_zoom
         ]
     }
 
     /// The bounds of the adjust text width node.
     fn adjust_text_width_node_bounds(
-        text_rect_origin: na::Vector2<f64>,
+        text_bounds: Aabb,
         text_width: f64,
+        textstroke: &TextStroke,
         camera: &Camera,
     ) -> Aabb {
         let total_zoom = camera.total_zoom();
-        let center = Self::adjust_text_width_node_center(text_rect_origin, text_width, camera);
+        let center =
+            Self::adjust_text_width_node_center(text_bounds, text_width, textstroke, camera);
         Aabb::from_half_extents(
             center.into(),
             Self::ADJUST_TEXT_WIDTH_NODE_SIZE * 0.5 / total_zoom,
@@ -679,24 +779,12 @@ impl Typewriter {
             engine_view.camera.viewport().mins.coords + Stroke::IMPORT_OFFSET_DEFAULT
         });
         let mut widget_flags = WidgetFlags::default();
-        let text_width = engine_view
-            .config
-            .pens_config
-            .typewriter_config
-            .text_width();
-        let mut text_style = engine_view
-            .config
-            .pens_config
-            .typewriter_config
-            .text_style
-            .clone();
 
         match &mut self.state {
             TypewriterState::Idle => {
                 let text_len = text.len();
-                text_style.ranged_text_attributes.clear();
-                text_style.set_max_width(Some(text_width));
-                let textstroke = TextStroke::new(text, pos, text_style);
+                let textstroke =
+                    Self::new_textstroke(self.code_block, text, pos, engine_view.config);
                 let cursor = GraphemeCursor::new(text_len, textstroke.text.len(), true);
 
                 let stroke_key = engine_view
@@ -721,9 +809,8 @@ impl Typewriter {
             }
             TypewriterState::Start(pos) => {
                 let text_len = text.len();
-                text_style.ranged_text_attributes.clear();
-                text_style.set_max_width(Some(text_width));
-                let textstroke = TextStroke::new(text, *pos, text_style);
+                let textstroke =
+                    Self::new_textstroke(self.code_block, text, *pos, engine_view.config);
                 let cursor = GraphemeCursor::new(text_len, textstroke.text.len(), true);
 
                 let stroke_key = engine_view
@@ -812,7 +899,7 @@ impl Typewriter {
         widget_flags
     }
 
-    // Change the text style of the text stroke that is currently being modified.
+    // Change the text style of the text stroke that is currently being modified. Code blocks are not changed.
     pub(crate) fn change_text_style_in_modifying_stroke<F>(
         &mut self,
         modify_func: F,
@@ -826,6 +913,7 @@ impl Typewriter {
         if let TypewriterState::Modifying { stroke_key, .. } = &mut self.state
             && let Some(Stroke::TextStroke(textstroke)) =
                 engine_view.store.get_stroke_mut(*stroke_key)
+            && textstroke.code_block.is_none()
         {
             modify_func(&mut textstroke.text_style);
             engine_view.store.update_geometry_for_stroke(*stroke_key);
@@ -840,6 +928,43 @@ impl Typewriter {
             widget_flags.store_modified = true;
         }
 
+        widget_flags
+    }
+
+    /// Apply the current config to the code block that is currently being edited.
+    pub(crate) fn apply_code_block_config(
+        &mut self,
+        engine_view: &mut EngineViewMut,
+    ) -> WidgetFlags {
+        let mut widget_flags = WidgetFlags::default();
+        let codeblock_config = &engine_view.config.pens_config.codeblock_config;
+
+        if let TypewriterState::Modifying { stroke_key, .. } = &self.state
+            && let Some(Stroke::TextStroke(textstroke)) =
+                engine_view.store.get_stroke_mut(*stroke_key)
+            && textstroke.code_block.is_some()
+        {
+            let old_origin = textstroke.bounds().mins;
+            textstroke.code_block = Some(codeblock_config.code_block);
+            textstroke.text_style.font_size = codeblock_config.font_size;
+            // Keep the upper left corner of the block in place
+            textstroke.translate(old_origin - textstroke.bounds().mins);
+
+            engine_view.store.update_geometry_for_stroke(*stroke_key);
+            engine_view.store.regenerate_rendering_for_stroke(
+                *stroke_key,
+                engine_view.camera.viewport(),
+                engine_view.camera.image_scale(),
+            );
+            widget_flags |= engine_view
+                .document
+                .resize_autoexpand(engine_view.store, engine_view.camera);
+
+            widget_flags |= engine_view.store.record(Instant::now());
+            widget_flags.store_modified = true;
+        }
+
+        widget_flags.redraw = true;
         widget_flags
     }
 

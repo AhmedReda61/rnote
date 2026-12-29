@@ -358,7 +358,8 @@ mod imp {
             // B -> brush (pen), V -> selector (intersecting path by default, toggles with rectangle),
             // T -> typewriter (text), E -> toggle eraser / brush (pen),
             // R -> shaper (rectangle), O -> shaper (ellipse),
-            // L -> shaper (line), A -> shaper (arrow), G -> shaper (grid).
+            // L -> shaper (line), A -> shaper (arrow), G -> shaper (grid),
+            // ` -> code block.
             // Runs in capture phase on the scroller (before RnCanvas's IM context) so shortcuts can
             // switch away from an idle Typewriter tool, while still letting keys pass through
             // whenever Typewriter is actively editing text or a text entry/dialog has focus.
@@ -389,6 +390,9 @@ mod imp {
                             gdk::Key::v | gdk::Key::V => CanvasToolShortcut::ToggleSelector,
                             gdk::Key::t | gdk::Key::T => CanvasToolShortcut::PenStyle("typewriter"),
                             gdk::Key::e | gdk::Key::E => CanvasToolShortcut::ToggleEraser,
+                            gdk::Key::grave | gdk::Key::dead_grave => {
+                                CanvasToolShortcut::PenStyle("codeblock")
+                            }
                             gdk::Key::r | gdk::Key::R => {
                                 CanvasToolShortcut::Shaper(ShapeBuilderType::Rectangle)
                             }

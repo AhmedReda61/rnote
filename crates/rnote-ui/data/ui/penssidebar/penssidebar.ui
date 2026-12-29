@@ -42,6 +42,22 @@
           </object>
         </child>
 
+        <!-- Code Block Page -->
+        <child>
+          <object class="GtkStackPage" id="codeblock_stackpage">
+            <property name="name">codeblock_page</property>
+            <property name="title" translatable="yes">Code Block</property>
+            <property name="child">
+              <object class="RnCodeBlockPage" id="codeblock_page">
+                <property name="margin_top">6</property>
+                <property name="margin_bottom">6</property>
+                <property name="margin_start">6</property>
+                <property name="margin_end">6</property>
+              </object>
+            </property>
+          </object>
+        </child>
+
         <!-- Typewriter Page -->
         <child>
           <object class="GtkStackPage" id="typewriter_stackpage">

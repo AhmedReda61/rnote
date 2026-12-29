@@ -92,7 +92,7 @@ impl PenHolder {
         self.progress
     }
 
-    /// Whether the current pen is the Typewriter and is actively editing text.
+    /// Whether the current pen is the Typewriter (for text or code blocks) and is actively editing text.
     pub fn is_typewriter_editing(&self) -> bool {
         matches!(&self.current_pen, Pen::Typewriter(typewriter) if typewriter.is_editing())
     }
@@ -196,6 +196,16 @@ impl PenHolder {
 
         if let Some(pen_mode) = pen_mode {
             widget_flags |= self.change_pen_mode(pen_mode, engine_view);
+        }
+
+        // Clicking on a code block with the typewriter, or on text with the code block tool,
+        // switches to the pen that edits it.
+        if let (Pen::Typewriter(typewriter), PenEvent::Down { element, .. }) =
+            (&self.current_pen, &event)
+            && self.pen_mode_state.style_override().is_none()
+            && let Some(style) = typewriter.style_for_coord(element.pos, &engine_view.as_im())
+        {
+            widget_flags |= self.change_style_int(style, engine_view);
         }
 
         // Handle the event with the current pen
@@ -466,14 +476,19 @@ impl PenHolder {
         self.backlog_policy = match current_style {
             PenStyle::Brush => BacklogPolicy::Limit(Duration::from_millis(4)),
             PenStyle::Shaper => BacklogPolicy::Limit(Duration::from_millis(8)),
-            PenStyle::Typewriter => BacklogPolicy::Limit(Duration::from_millis(33)),
+            PenStyle::Typewriter | PenStyle::CodeBlock => {
+                BacklogPolicy::Limit(Duration::from_millis(33))
+            }
             PenStyle::Eraser => BacklogPolicy::Limit(Duration::from_millis(33)),
             PenStyle::Selector => BacklogPolicy::Limit(Duration::from_millis(33)),
             PenStyle::Tools => BacklogPolicy::Disable,
         };
 
-        // Enable text preprocessing for typewriter
-        widget_flags.enable_text_preprocessing = Some(current_style == PenStyle::Typewriter);
+        // Enable text preprocessing for typewriter and code blocks
+        widget_flags.enable_text_preprocessing = Some(matches!(
+            current_style,
+            PenStyle::Typewriter | PenStyle::CodeBlock
+        ));
         widget_flags.redraw = true;
 
         widget_flags
@@ -506,5 +521,6 @@ fn new_pen(pen_style: PenStyle) -> Pen {
         PenStyle::Eraser => Pen::Eraser(Eraser::default()),
         PenStyle::Selector => Pen::Selector(Selector::default()),
         PenStyle::Tools => Pen::Tools(Tools::default()),
+        PenStyle::CodeBlock => Pen::Typewriter(Typewriter::new_code_block()),
     }
 }

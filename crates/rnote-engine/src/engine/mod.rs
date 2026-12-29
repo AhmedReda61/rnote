@@ -838,6 +838,15 @@ impl Engine {
         widget_flags
     }
 
+    /// Apply the current code block config to the code block that is currently being edited.
+    pub fn code_block_apply_config(&mut self) -> WidgetFlags {
+        let mut widget_flags = WidgetFlags::default();
+        if let Pen::Typewriter(typewriter) = self.penholder.current_pen_mut() {
+            widget_flags |= typewriter.apply_code_block_config(&mut engine_view_mut!(self))
+        }
+        widget_flags
+    }
+
     pub fn text_selection_remove_attributes(&mut self) -> WidgetFlags {
         let mut widget_flags = WidgetFlags::default();
         if let Pen::Typewriter(typewriter) = self.penholder.current_pen_mut() {

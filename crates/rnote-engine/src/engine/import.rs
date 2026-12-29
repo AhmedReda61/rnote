@@ -347,7 +347,10 @@ impl Engine {
         let all_strokes = self.store.stroke_keys_as_rendered();
         self.store.set_selected_keys(&all_strokes, false);
 
-        widget_flags |= self.change_pen_style(PenStyle::Typewriter);
+        // The code block pen inserts text as code
+        if self.current_pen_style_w_override() != PenStyle::CodeBlock {
+            widget_flags |= self.change_pen_style(PenStyle::Typewriter);
+        }
 
         if let Pen::Typewriter(typewriter) = self.penholder.current_pen_mut() {
             widget_flags |= typewriter.insert_text(text, pos, &mut engine_view_mut!(self));

@@ -77,6 +77,19 @@
             </style>
           </object>
         </child>
+        <child>
+          <object class="GtkMenuButton" id="more_menubutton">
+            <property name="icon_name">pen-more-symbolic</property>
+            <property name="tooltip_text" translatable="yes">More Tools</property>
+            <property name="hexpand">true</property>
+            <property name="direction">up</property>
+            <property name="popover">more_popover</property>
+            <style>
+              <class name="flat" />
+              <class name="more_tools_button" />
+            </style>
+          </object>
+        </child>
       </object>
     </child>
     <child>
@@ -112,5 +125,48 @@
         </child>
       </object>
     </child>
+
+    <!-- More tools. New tools are added to the box as toggle in the "brush_toggle" group -->
+    <object class="GtkPopover" id="more_popover">
+      <child>
+        <object class="GtkBox">
+          <property name="orientation">vertical</property>
+          <property name="spacing">6</property>
+          <child>
+            <object class="GtkToggleButton" id="codeblock_toggle">
+              <property name="group">brush_toggle</property>
+              <property name="child">
+                <object class="GtkBox">
+                  <property name="spacing">12</property>
+                  <child>
+                    <object class="GtkImage">
+                      <property name="icon-name">pen-codeblock-symbolic</property>
+                    </object>
+                  </child>
+                  <child>
+                    <object class="GtkLabel">
+                      <property name="label" translatable="yes">Code Block</property>
+                      <property name="hexpand">true</property>
+                      <property name="xalign">0</property>
+                    </object>
+                  </child>
+                  <child>
+                    <object class="GtkLabel">
+                      <property name="label">`</property>
+                      <style>
+                        <class name="dim-label" />
+                      </style>
+                    </object>
+                  </child>
+                </object>
+              </property>
+              <style>
+                <class name="flat" />
+              </style>
+            </object>
+          </child>
+        </object>
+      </child>
+    </object>
   </template>
 </interface>

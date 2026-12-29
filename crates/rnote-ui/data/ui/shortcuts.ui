@@ -239,6 +239,12 @@
                 <property name="title" translatable="yes">Drawing</property>
                 <child>
                   <object class="GtkShortcutsShortcut">
+                    <property name="title" translatable="yes">Code Block</property>
+                    <property name="accelerator">grave</property>
+                  </object>
+                </child>
+                <child>
+                  <object class="GtkShortcutsShortcut">
                     <property name="title" translatable="yes">Copy to Clipboard</property>
                     <property name="accelerator">&lt;ctrl&gt;c</property>
                   </object>

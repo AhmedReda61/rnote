@@ -2,7 +2,7 @@
 use super::{ModifyState, SelectionMode, Typewriter, TypewriterState};
 use crate::engine::EngineViewMut;
 use crate::pens::PenBehaviour;
-use crate::strokes::{Stroke, TextStroke};
+use crate::strokes::Stroke;
 use crate::{DrawableOnDoc, StrokeStore, WidgetFlags};
 use rnote_compose::eventresult::{EventPropagation, EventResult};
 use rnote_compose::penevent::{KeyboardKey, ModifierKey, PenProgress};
@@ -22,11 +22,6 @@ impl Typewriter {
     ) -> (EventResult<PenProgress>, WidgetFlags) {
         let mut widget_flags = WidgetFlags::default();
         let typewriter_bounds = self.bounds_on_doc(&engine_view.as_im());
-        let text_width = engine_view
-            .config
-            .pens_config
-            .typewriter_config
-            .text_width();
         self.pos = Some(element.pos);
 
         let event_result = match &mut self.state {
@@ -113,6 +108,9 @@ impl Typewriter {
                             && let Some(Stroke::TextStroke(textstroke)) =
                                 engine_view.store.get_stroke_ref(*stroke_key)
                         {
+                            let text_width = Self::text_width(textstroke, engine_view.config);
+                            let text_bounds = Self::text_rect_bounds(text_width, textstroke);
+
                             if Self::translate_node_bounds(typewriter_bounds, engine_view.camera)
                                 .contains_local_point(&element.pos.into())
                             {
@@ -126,8 +124,9 @@ impl Typewriter {
                                     pen_down: true,
                                 };
                             } else if Self::adjust_text_width_node_bounds(
-                                Self::text_rect_bounds(text_width, textstroke).mins.coords,
+                                text_bounds,
                                 text_width,
+                                textstroke,
                                 engine_view.camera,
                             )
                             .contains_local_point(&element.pos.into())
@@ -342,12 +341,21 @@ impl Typewriter {
                         {
                             let new_text_width =
                                 *start_text_width + (element.pos[0] - start_pos[0]);
-                            engine_view
-                                .config
-                                .pens_config
-                                .typewriter_config
-                                .set_text_width(new_text_width);
-                            textstroke.text_style.set_max_width(Some(new_text_width));
+                            if textstroke.code_block.is_some() {
+                                let codeblock_config =
+                                    &mut engine_view.config.pens_config.codeblock_config;
+                                codeblock_config.set_text_width(new_text_width);
+                                textstroke
+                                    .text_style
+                                    .set_max_width(Some(codeblock_config.text_width()));
+                            } else {
+                                engine_view
+                                    .config
+                                    .pens_config
+                                    .typewriter_config
+                                    .set_text_width(new_text_width);
+                                textstroke.text_style.set_max_width(Some(new_text_width));
+                            }
                             engine_view.store.regenerate_rendering_for_stroke(
                                 *stroke_key,
                                 engine_view.camera.viewport(),
@@ -522,18 +530,6 @@ impl Typewriter {
         let mut widget_flags = WidgetFlags::default();
         self.pos = None;
 
-        let text_width = engine_view
-            .config
-            .pens_config
-            .typewriter_config
-            .text_width();
-        let mut text_style = engine_view
-            .config
-            .pens_config
-            .typewriter_config
-            .text_style
-            .clone();
-
         let event_result = match &mut self.state {
             TypewriterState::Idle => EventResult {
                 handled: false,
@@ -546,9 +542,12 @@ impl Typewriter {
 
                 match keyboard_key {
                     KeyboardKey::Unicode(keychar) => {
-                        text_style.ranged_text_attributes.clear();
-                        text_style.set_max_width(Some(text_width));
-                        let textstroke = TextStroke::new(String::from(keychar), *pos, text_style);
+                        let textstroke = Self::new_textstroke(
+                            self.code_block,
+                            String::from(keychar),
+                            *pos,
+                            engine_view.config,
+                        );
                         let mut cursor = GraphemeCursor::new(0, textstroke.text.len(), true);
 
                         textstroke.move_cursor_forward(&mut cursor);
@@ -670,7 +669,8 @@ impl Typewriter {
                                     }
                                 }
                                 KeyboardKey::HorizontalTab => {
-                                    textstroke.insert_text_after_cursor("\t", cursor);
+                                    textstroke
+                                        .insert_text_after_cursor(textstroke.tab_text(), cursor);
                                     update_stroke(engine_view.store, false);
 
                                     EventResult {
@@ -680,7 +680,8 @@ impl Typewriter {
                                     }
                                 }
                                 KeyboardKey::CarriageReturn | KeyboardKey::Linefeed => {
-                                    textstroke.insert_text_after_cursor("\n", cursor);
+                                    let newline = textstroke.newline_text(cursor.cur_cursor());
+                                    textstroke.insert_text_after_cursor(&newline, cursor);
                                     update_stroke(engine_view.store, true);
 
                                     EventResult {
@@ -1014,10 +1015,13 @@ impl Typewriter {
                                     }
                                 }
                                 KeyboardKey::CarriageReturn | KeyboardKey::Linefeed => {
+                                    let newline = textstroke.newline_text(
+                                        cursor.cur_cursor().min(selection_cursor.cur_cursor()),
+                                    );
                                     textstroke.replace_text_between_selection_cursors(
                                         cursor,
                                         selection_cursor,
-                                        "\n",
+                                        &newline,
                                     );
                                     update_stroke(engine_view.store);
                                     quit_selecting = true;
@@ -1045,7 +1049,7 @@ impl Typewriter {
                                     textstroke.replace_text_between_selection_cursors(
                                         cursor,
                                         selection_cursor,
-                                        "\t",
+                                        textstroke.tab_text(),
                                     );
                                     update_stroke(engine_view.store);
                                     quit_selecting = true;
@@ -1112,17 +1116,6 @@ impl Typewriter {
         engine_view: &mut EngineViewMut,
     ) -> (EventResult<PenProgress>, WidgetFlags) {
         let mut widget_flags = WidgetFlags::default();
-        let text_width = engine_view
-            .config
-            .pens_config
-            .typewriter_config
-            .text_width();
-        let mut text_style = engine_view
-            .config
-            .pens_config
-            .typewriter_config
-            .text_style
-            .clone();
 
         self.pos = None;
         self.reset_blink();
@@ -1137,10 +1130,9 @@ impl Typewriter {
                 #[cfg(feature = "ui")]
                 super::play_sound(None, engine_view.audioplayer);
 
-                text_style.ranged_text_attributes.clear();
-                text_style.set_max_width(Some(text_width));
                 let text_len = text.len();
-                let textstroke = TextStroke::new(text, *pos, text_style);
+                let textstroke =
+                    Self::new_textstroke(self.code_block, text, *pos, engine_view.config);
                 let cursor = GraphemeCursor::new(text_len, text_len, true);
 
                 let stroke_key = engine_view

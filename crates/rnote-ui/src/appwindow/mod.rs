@@ -707,6 +707,10 @@ impl RnAppWindow {
             .selector_page()
             .refresh_ui(self);
         self.overlays().penssidebar().tools_page().refresh_ui(self);
+        self.overlays()
+            .penssidebar()
+            .codeblock_page()
+            .refresh_ui(self);
         self.sidebar().settings_panel().refresh_ui(self);
 
         if let Some(canvas) = canvas {
@@ -914,6 +918,16 @@ impl RnAppWindow {
                         .penssidebar()
                         .sidebar_stack()
                         .set_visible_child_name("tools_page");
+                }
+                PenStyle::CodeBlock => {
+                    self.overlays()
+                        .penpicker()
+                        .codeblock_toggle()
+                        .set_active(true);
+                    self.overlays()
+                        .penssidebar()
+                        .sidebar_stack()
+                        .set_visible_child_name("codeblock_page");
                 }
             }
         }

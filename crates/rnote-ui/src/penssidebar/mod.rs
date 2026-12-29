@@ -1,5 +1,6 @@
 // Modules
 mod brushpage;
+mod codeblockpage;
 mod eraserpage;
 mod selectorpage;
 mod shaperpage;
@@ -8,6 +9,7 @@ mod typewriterpage;
 
 // Re-exports
 pub(crate) use brushpage::RnBrushPage;
+pub(crate) use codeblockpage::RnCodeBlockPage;
 pub(crate) use eraserpage::RnEraserPage;
 use rnote_engine::pens::PenStyle;
 pub(crate) use selectorpage::RnSelectorPage;
@@ -54,6 +56,10 @@ mod imp {
         pub(crate) tools_stackpage: TemplateChild<StackPage>,
         #[template_child]
         pub(crate) tools_page: TemplateChild<RnToolsPage>,
+        #[template_child]
+        pub(crate) codeblock_stackpage: TemplateChild<StackPage>,
+        #[template_child]
+        pub(crate) codeblock_page: TemplateChild<RnCodeBlockPage>,
     }
 
     #[glib::object_subclass]
@@ -131,6 +137,10 @@ impl RnPensSideBar {
         self.imp().tools_page.get()
     }
 
+    pub(crate) fn codeblock_page(&self) -> RnCodeBlockPage {
+        self.imp().codeblock_page.get()
+    }
+
     pub(crate) fn init(&self, appwindow: &RnAppWindow) {
         self.imp()
             .sidebar_stack
@@ -158,6 +168,9 @@ impl RnPensSideBar {
                             }
                             "tools_page" => {
                                 appwindow.set_pen_style(PenStyle::Tools);
+                            }
+                            "codeblock_page" => {
+                                appwindow.set_pen_style(PenStyle::CodeBlock);
                             }
                             _ => {}
                         };

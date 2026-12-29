@@ -725,6 +725,11 @@ impl RnAppWindow {
                 .set_direction(ArrowType::Right);
             obj.overlays()
                 .penssidebar()
+                .codeblock_page()
+                .language_menubutton()
+                .set_direction(ArrowType::Right);
+            obj.overlays()
+                .penssidebar()
                 .eraser_page()
                 .stroke_width_picker()
                 .set_position(PositionType::Left);
@@ -839,6 +844,11 @@ impl RnAppWindow {
                 .penssidebar()
                 .typewriter_page()
                 .emojichooser_menubutton()
+                .set_direction(ArrowType::Left);
+            obj.overlays()
+                .penssidebar()
+                .codeblock_page()
+                .language_menubutton()
                 .set_direction(ArrowType::Left);
             obj.overlays()
                 .penssidebar()

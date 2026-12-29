@@ -210,6 +210,8 @@ pub enum PenStyle {
     Selector,
     #[serde(rename = "tools")]
     Tools,
+    #[serde(rename = "codeblock")]
+    CodeBlock,
 }
 
 impl Default for PenStyle {
@@ -238,6 +240,7 @@ impl std::str::FromStr for PenStyle {
             "eraser" => Ok(Self::Eraser),
             "selector" => Ok(Self::Selector),
             "tools" => Ok(Self::Tools),
+            "codeblock" => Ok(Self::CodeBlock),
             s => Err(anyhow::anyhow!(
                 "Creating PenStyle from &str failed, invalid name {s}"
             )),
@@ -254,6 +257,7 @@ impl Display for PenStyle {
             PenStyle::Eraser => write!(f, "eraser"),
             PenStyle::Selector => write!(f, "selector"),
             PenStyle::Tools => write!(f, "tools"),
+            PenStyle::CodeBlock => write!(f, "codeblock"),
         }
     }
 }
@@ -267,6 +271,7 @@ impl PenStyle {
             Self::Eraser => String::from("pen-eraser-symbolic"),
             Self::Selector => String::from("pen-selector-symbolic"),
             Self::Tools => String::from("pen-tools-symbolic"),
+            Self::CodeBlock => String::from("pen-codeblock-symbolic"),
         }
     }
 }

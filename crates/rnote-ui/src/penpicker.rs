@@ -1,8 +1,8 @@
 // Imports
 use crate::RnAppWindow;
 use gtk4::{
-    Button, CompositeTemplate, TemplateChild, ToggleButton, Widget, glib, glib::clone, prelude::*,
-    subclass::prelude::*,
+    Button, CompositeTemplate, MenuButton, Popover, TemplateChild, ToggleButton, Widget, glib,
+    glib::clone, prelude::*, subclass::prelude::*,
 };
 use rnote_engine::pens::PenStyle;
 
@@ -24,6 +24,12 @@ mod imp {
         pub(crate) selector_toggle: TemplateChild<ToggleButton>,
         #[template_child]
         pub(crate) tools_toggle: TemplateChild<ToggleButton>,
+        #[template_child]
+        pub(crate) more_menubutton: TemplateChild<MenuButton>,
+        #[template_child]
+        pub(crate) more_popover: TemplateChild<Popover>,
+        #[template_child]
+        pub(crate) codeblock_toggle: TemplateChild<ToggleButton>,
         #[template_child]
         pub(crate) undo_button: TemplateChild<Button>,
         #[template_child]
@@ -98,6 +104,10 @@ impl RnPenPicker {
         self.imp().tools_toggle.get()
     }
 
+    pub(crate) fn codeblock_toggle(&self) -> ToggleButton {
+        self.imp().codeblock_toggle.get()
+    }
+
     pub(crate) fn undo_button(&self) -> Button {
         self.imp().undo_button.get()
     }
@@ -166,6 +176,33 @@ impl RnPenPicker {
                 if tools_toggle.is_active() {
                     appwindow.set_pen_style(PenStyle::Tools);
                 }
+            }
+        ));
+
+        // The tools in the "more" popover
+        let more_menubutton = imp.more_menubutton.get();
+        let more_popover = imp.more_popover.get();
+
+        imp.codeblock_toggle.get().connect_toggled(clone!(
+            #[weak]
+            appwindow,
+            #[weak]
+            more_menubutton,
+            move |codeblock_toggle| {
+                if codeblock_toggle.is_active() {
+                    // Indicate that the active tool is in the popover
+                    more_menubutton.add_css_class("active_tool");
+                    appwindow.set_pen_style(PenStyle::CodeBlock);
+                } else {
+                    more_menubutton.remove_css_class("active_tool");
+                }
+            }
+        ));
+        imp.codeblock_toggle.get().connect_clicked(clone!(
+            #[weak]
+            more_popover,
+            move |_| {
+                more_popover.popdown();
             }
         ));
     }

@@ -1,5 +1,5 @@
 // Imports
-use super::Content;
+use super::{CodeBlock, Content};
 use crate::{Camera, Drawable};
 use itertools::Itertools;
 use kurbo::Shape;
@@ -239,9 +239,13 @@ impl TextStyle {
     where
         T: piet::Text,
     {
-        let font_family = piet_text
-            .font_family(&self.font_family)
-            .unwrap_or(piet::FontFamily::SERIF);
+        let font_family = if self.font_family == CodeBlock::FONT_FAMILY {
+            CodeBlock::font_family()
+        } else {
+            piet_text
+                .font_family(&self.font_family)
+                .unwrap_or(piet::FontFamily::SERIF)
+        };
 
         let mut text_layout_builder = piet_text
             .new_text_layout(text)
@@ -365,8 +369,12 @@ impl TextStyle {
         transform: &Transform,
         camera: &Camera,
     ) -> anyhow::Result<()> {
-        const CURSOR_COLOR: piet::Color = color::GNOME_DARKS[2];
-        const CURSOR_OUTLINE_COLOR: piet::Color = color::GNOME_BRIGHTS[0];
+        // Code blocks have a dark background
+        let (cursor_color, cursor_outline_color) = if self.font_family == CodeBlock::FONT_FAMILY {
+            (CodeBlock::TEXT_COLOR, CodeBlock::BACKGROUND_COLOR)
+        } else {
+            (color::GNOME_DARKS[2], color::GNOME_BRIGHTS[0])
+        };
         let text_cursor_width = 2.0 / camera.total_zoom();
 
         if let Ok(cursor_line_metric) =
@@ -388,13 +396,13 @@ impl TextStyle {
 
             cx.stroke_styled(
                 text_cursor,
-                &CURSOR_OUTLINE_COLOR,
+                &cursor_outline_color,
                 text_cursor_width,
                 &piet::StrokeStyle::default().line_cap(piet::LineCap::Butt),
             );
             cx.stroke_styled(
                 text_cursor,
-                &CURSOR_COLOR,
+                &cursor_color,
                 text_cursor_width * 0.8,
                 &piet::StrokeStyle::default().line_cap(piet::LineCap::Butt),
             );
@@ -441,6 +449,9 @@ pub struct TextStroke {
     pub transform: Transform,
     #[serde(rename = "text_style")]
     pub text_style: TextStyle,
+    /// If set, the text is code and is displayed as code block.
+    #[serde(rename = "code_block", skip_serializing_if = "Option::is_none")]
+    pub code_block: Option<CodeBlock>,
 }
 
 impl Default for TextStroke {
@@ -449,6 +460,7 @@ impl Default for TextStroke {
             text: String::default(),
             transform: Transform::default(),
             text_style: TextStyle::default(),
+            code_block: None,
         }
     }
 }
@@ -475,11 +487,21 @@ impl Shapeable for TextStroke {
             .unwrap_or_else(|| na::Vector2::repeat(self.text_style.font_size))
             .maxs(&na::vector![1.0, 1.0]);
 
+        if let Some(code_block) = self.code_block {
+            return self
+                .transform
+                .transform_aabb(self.code_block_rect(code_block, untransformed_size));
+        }
+
         self.transform
             .transform_aabb(Aabb::new(na::point![0.0, 0.0], untransformed_size.into()))
     }
 
     fn hitboxes(&self) -> Vec<Aabb> {
+        if self.code_block.is_some() {
+            return vec![self.bounds()];
+        }
+
         let text_layout = match self
             .text_style
             .build_text_layout(&mut piet_cairo::CairoText::new(), self.text.clone())
@@ -526,7 +548,9 @@ impl Drawable for TextStroke {
     fn draw(&self, cx: &mut impl RenderContext, _image_scale: f64) -> anyhow::Result<()> {
         cx.save().map_err(|e| anyhow::anyhow!("{e:?}"))?;
 
-        if let Ok(text_layout) = self
+        if let Some(code_block) = self.code_block {
+            self.draw_code_block(cx, code_block)?;
+        } else if let Ok(text_layout) = self
             .text_style
             .build_text_layout(cx.text(), self.text.clone())
         {
@@ -545,6 +569,112 @@ impl TextStroke {
             text,
             transform: Transform::new_w_isometry(na::Isometry2::new(upper_left_pos, 0.0)),
             text_style,
+            code_block: None,
+        }
+    }
+
+    /// A new code block. The position is the upper left corner of the block, not of the text.
+    pub fn new_code_block(
+        text: String,
+        upper_left_pos: na::Vector2<f64>,
+        text_style: TextStyle,
+        code_block: CodeBlock,
+    ) -> Self {
+        let text_pos = upper_left_pos + code_block.text_offset(text_style.font_size);
+        Self {
+            code_block: Some(code_block),
+            ..Self::new(text, text_pos, text_style)
+        }
+    }
+
+    /// The untransformed rect of the code block, relative to the upper left corner of the text.
+    fn code_block_rect(&self, code_block: CodeBlock, text_size: na::Vector2<f64>) -> Aabb {
+        let font_size = self.text_style.font_size;
+        let text_size = na::vector![
+            text_size[0].max(self.text_style.max_width.unwrap_or(0.0)),
+            text_size[1].max(font_size)
+        ];
+
+        Aabb::new(
+            (-code_block.text_offset(font_size)).into(),
+            text_size.add_scalar(code_block.padding(font_size)).into(),
+        )
+    }
+
+    fn draw_code_block(
+        &self,
+        cx: &mut impl RenderContext,
+        code_block: CodeBlock,
+    ) -> anyhow::Result<()> {
+        let font_size = self.text_style.font_size;
+
+        // The colors are not part of the stored text attributes, they are always derived from the code.
+        let mut text_style = self.text_style.clone();
+        text_style.color = Color::from(CodeBlock::TEXT_COLOR);
+        text_style.ranged_text_attributes = code_block
+            .language
+            .highlight(&self.text)
+            .into_iter()
+            .map(|(range, color)| RangedTextAttribute {
+                range,
+                attribute: TextAttribute::TextColor(Color::from(color)),
+            })
+            .collect();
+        let text_layout = text_style.build_text_layout(cx.text(), self.text.clone())?;
+        let text_size = text_layout.size();
+
+        cx.transform(self.transform.affine.to_kurbo());
+
+        // Background
+        let background = self
+            .code_block_rect(code_block, na::vector![text_size.width, text_size.height])
+            .to_kurbo_rect()
+            .to_rounded_rect(code_block.corner_radius(font_size));
+        cx.fill(background, &CodeBlock::BACKGROUND_COLOR);
+
+        // Line numbers, not repeated for wrapped lines
+        if code_block.line_numbers {
+            let mut number_style = self.text_style.clone();
+            number_style.color = Color::from(CodeBlock::LINE_NUMBER_COLOR);
+            number_style.ranged_text_attributes.clear();
+            number_style.max_width = None;
+
+            (0..text_layout.line_count())
+                .filter_map(|line| text_layout.line_metric(line))
+                .filter(|metric| {
+                    metric.start_offset == 0
+                        || self.text.as_bytes().get(metric.start_offset - 1) == Some(&b'\n')
+                })
+                .enumerate()
+                .try_for_each(|(i, metric)| {
+                    let number_layout =
+                        number_style.build_text_layout(cx.text(), (i + 1).to_string())?;
+                    let x = -code_block.line_number_spacing(font_size) - number_layout.size().width;
+                    cx.draw_text(&number_layout, kurbo::Point::new(x, metric.y_offset));
+                    anyhow::Ok(())
+                })?;
+        }
+
+        cx.draw_text(&text_layout, kurbo::Point::ZERO);
+
+        Ok(())
+    }
+
+    /// The text that gets inserted with the tab key.
+    pub fn tab_text(&self) -> &'static str {
+        if self.code_block.is_some() {
+            CodeBlock::INDENT
+        } else {
+            "\t"
+        }
+    }
+
+    /// The text that gets inserted with the enter key at the given index.
+    pub fn newline_text(&self, index: usize) -> String {
+        if self.code_block.is_some() {
+            CodeBlock::newline_text(&self.text, index)
+        } else {
+            String::from("\n")
         }
     }
 

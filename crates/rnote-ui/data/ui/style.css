@@ -114,6 +114,11 @@
     box-shadow: inset 0px -3px 0px 0px @colorsetter_fg_color;
 }
 
+/* Same as a checked flat button */
+.more_tools_button.active_tool > button {
+    background-color: alpha(currentColor, 0.1);
+}
+
 .strokewidthsetter {
     min-width: 42px;
     min-height: 42px;
