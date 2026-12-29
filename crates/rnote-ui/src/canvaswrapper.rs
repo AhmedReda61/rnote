@@ -355,7 +355,7 @@ mod imp {
             let obj = self.obj();
 
             // Single-key tool switching shortcuts on the canvas key event controller:
-            // P -> brush (pen), V -> selector (intersecting path by default, toggles with rectangle),
+            // B -> brush (pen), V -> selector (intersecting path by default, toggles with rectangle),
             // T -> typewriter (text), E -> toggle eraser / brush (pen),
             // R -> shaper (rectangle), O -> shaper (ellipse),
             // L -> shaper (line), A -> shaper (arrow), G -> shaper (grid).
@@ -385,7 +385,7 @@ mod imp {
                         }
 
                         let shortcut = match key {
-                            gdk::Key::p | gdk::Key::P => CanvasToolShortcut::PenStyle("brush"),
+                            gdk::Key::b | gdk::Key::B => CanvasToolShortcut::PenStyle("brush"),
                             gdk::Key::v | gdk::Key::V => CanvasToolShortcut::ToggleSelector,
                             gdk::Key::t | gdk::Key::T => CanvasToolShortcut::PenStyle("typewriter"),
                             gdk::Key::e | gdk::Key::E => CanvasToolShortcut::ToggleEraser,
